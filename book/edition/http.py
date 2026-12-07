@@ -1,4 +1,5 @@
 import argparse
+import os
 from dataclasses import asdict
 
 from book.catalog.copies import init_copy_schema
@@ -6,6 +7,8 @@ from book.catalog.freeze import freeze_submission, init_submission_schema, read_
 from book.catalog.revisions import read_original_revision
 from book.catalog.sources import read_source
 from book.common import JsonHandler, LocalServer, Problem, identifier, transaction
+from book.continuation.service import (configure_policy, continuation_view, divide_continuation,
+                                       register_continuation)
 from book.edition.preview import build_preview
 from book.edition.readback import read_print_handoff
 from book.edition.seal import init_seal_schema, is_round_sealed, read_seal_receipt, seal_edition
@@ -57,6 +60,15 @@ class EditionRequestHandler(JsonHandler):
                     return receive_operation(db, body, lambda round_id: is_round_sealed(db, round_id))
                 case 'GET', ('receipts', op):
                     return query_operation(db, op)
+                case 'POST', ('continuations',):
+                    return register_continuation(db, body, self.server.policy).as_result()
+                case 'GET', ('continuations', continuation, 'grant'):
+                    from book.continuation.store import require_grant
+                    return require_grant(db, continuation).as_result()
+                case 'GET', ('continuations', continuation):
+                    return continuation_view(db, continuation)
+                case 'POST', ('continuations', continuation, 'cut'):
+                    return divide_continuation(db, continuation, body)
                 case 'POST', ('seals',):
                     return seal_edition(db, body).result
                 case 'GET', ('seals', request):
@@ -70,9 +82,16 @@ class EditionRequestHandler(JsonHandler):
                     raise Problem('unknown_route', 404)
 
 
-def serve_edition(database, port=0):
+class LocalServerWithPolicy(LocalServer):
+    def __init__(self, handler, database, port, policy, formal_url=None):
+        self.policy = policy
+        super().__init__(handler, database, port, formal_url)
+
+
+def serve_edition(database, port=0, policy='formal'):
+    policy = configure_policy(policy)
     initialize_formal_store(database)
-    return LocalServer(EditionRequestHandler, database, port)
+    return LocalServerWithPolicy(EditionRequestHandler, database, port, policy)
 
 
 def main():
@@ -80,8 +99,10 @@ def main():
     parser.add_argument('--db', required=True)
     parser.add_argument('--host', choices=('127.0.0.1',), default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--policy', choices=('formal', 'proof'),
+                        default=os.environ.get('BOOK_CONTINUATION_POLICY', 'formal'))
     args = parser.parse_args()
-    with serve_edition(args.db, args.port) as server:
+    with serve_edition(args.db, args.port, args.policy) as server:
         try:
             server.serve_forever()
         except KeyboardInterrupt:

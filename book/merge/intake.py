@@ -1,6 +1,8 @@
 from dataclasses import asdict, dataclass
 
 from book.common import Problem, decode, encode, fields, identifier, nonempty_text
+from book.continuation.service import NOTICE_KIND, receive_notice
+from book.continuation.store import entry_is_controlled, read_notice
 from book.layout.placement import read_position
 from book.layout.rounds import read_round
 from book.merge.placement import accept_copy, accept_move
@@ -135,6 +137,8 @@ def _close_invalid_dependents(db, parent):
 
 
 def receive_operation(db, packet, is_sealed):
+    if isinstance(packet, dict) and packet.get('kind') == NOTICE_KIND:
+        return receive_notice(db, packet)
     request = IntakeRequest.parse(packet)
     prior = read_receipt(db, request.op)
     if prior:
@@ -149,6 +153,8 @@ def receive_operation(db, packet, is_sealed):
         raise Problem('proof_conflict', 409)
     if is_sealed(request.round_id):
         raise Problem('round_sealed', 409)
+    if request.kind == 'edit' and entry_is_controlled(db, request.round_id, request.data['target']['entry']):
+        raise Problem('continuation_controlled', 409)
 
     result = _receipt_fields(packet)
     data = request.data
@@ -182,6 +188,9 @@ def receive_operation(db, packet, is_sealed):
 
 
 def query_operation(db, op):
+    notice = read_notice(db, op)
+    if notice is not None:
+        return notice.result
     receipt = read_receipt(db, op)
     if receipt is None:
         raise Problem('unknown_operation', 404)
@@ -189,6 +198,7 @@ def query_operation(db, op):
 
 
 def init_intake_schema(db):
+    from book.continuation.store import init_continuation_schema
     db.execute('''CREATE TABLE IF NOT EXISTS proof_grants (
         proof TEXT PRIMARY KEY,
         round_id TEXT NOT NULL REFERENCES layout_rounds(round_id),
@@ -196,3 +206,4 @@ def init_intake_schema(db):
         fixed TEXT NOT NULL
     )''')
     init_receipt_schema(db)
+    init_continuation_schema(db)

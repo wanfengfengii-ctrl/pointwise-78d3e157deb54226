@@ -9,10 +9,14 @@ from book.merge.receipts import list_open_receipts
 class SealEligibility:
     open_operations: list[str]
     preview: EditionPreview | None
+    continuation_block: dict | None = None
 
 
 def assess_seal_eligibility(db, round_id):
+    from book.continuation.service import continuation_block, continuation_blockers
     open_operations = list_open_receipts(db, round_id)
+    open_operations.extend(continuation_blockers(db, round_id))
+    open_operations.sort()
     if open_operations:
         return SealEligibility(open_operations, None)
     preview = build_preview(db, round_id)
@@ -21,4 +25,5 @@ def assess_seal_eligibility(db, round_id):
             if column['used'] > column['height']:
                 raise Problem('column_overflow', column=column['column'],
                               used=column['used'], height=column['height'])
-    return SealEligibility([], preview)
+    block = continuation_block(db, round_id)
+    return SealEligibility([], preview, block)

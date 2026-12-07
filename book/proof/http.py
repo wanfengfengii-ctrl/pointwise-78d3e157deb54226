@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 
 from book.common import JsonHandler, LocalServer, Problem, fields, request_json, transaction
 from book.proof.dispatch import init_dispatch_schema, read_operation
+from book.proof.desk import desk_cut, init_desk_schema, install_continuation, issue_notice
 from book.proof.draft import read_draft
 from book.proof.editing import copy_entry, cut_entry, edit_text
 from book.proof.opening import init_opening_schema, open_proof, read_opening
@@ -39,8 +40,11 @@ class ProofRequestHandler(JsonHandler):
                 case 'GET', ('proofs', proof):
                     return _proof_view(db, read_opening(db, proof))
                 case 'POST', ('operations',):
-                    fields(body, ('kind',), ('proof', 'op', 'entry', 'column', 'copy', 'text'))
+                    fields(body, ('kind',), ('proof', 'op', 'entry', 'column', 'copy', 'text',
+                                            'continuation'))
                     kind = body['kind']
+                    if kind == 'notice':
+                        return issue_notice(db, body).packet
                     if not isinstance(kind, str) or kind not in _EDITORS:
                         raise Problem('unknown_operation_kind')
                     return _EDITORS[kind](db, body).packet
@@ -49,6 +53,11 @@ class ProofRequestHandler(JsonHandler):
                     if operation is None:
                         raise Problem('unknown_operation', 404)
                     return operation.packet
+                case 'POST', ('continuations', continuation, 'install'):
+                    fields(body, ())
+                    return install_continuation(db, continuation, self.server.formal_url)
+                case 'POST', ('continuations', continuation, 'cut'):
+                    return desk_cut(db, continuation, body)
                 case _:
                     raise Problem('unknown_route', 404)
 
@@ -61,6 +70,7 @@ def serve_proof(database, formal_url, port=0):
     with transaction(database, write=True) as db:
         init_opening_schema(db)
         init_dispatch_schema(db)
+        init_desk_schema(db)
     return LocalServer(ProofRequestHandler, database, port, formal_url)
 
 

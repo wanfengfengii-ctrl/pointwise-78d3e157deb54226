@@ -65,8 +65,11 @@ def seal_edition(db, raw):
     result.update(status='sealed', edition=edition)
     receipt = SealReceipt(request, round_id, result)
     _save_request(db, receipt)
+    preview = asdict(eligibility.preview)
+    if eligibility.continuation_block is not None:
+        preview['continuation'] = eligibility.continuation_block
     db.execute('INSERT INTO sealed_editions VALUES (?, ?, ?, ?)',
-               (edition, round_id, request, encode(asdict(eligibility.preview))))
+               (edition, round_id, request, encode(preview)))
     other_requests = db.execute("SELECT request FROM seal_requests WHERE round_id = ? AND status = 'pending'",
                                 (round_id,)).fetchall()
     for row in other_requests:
